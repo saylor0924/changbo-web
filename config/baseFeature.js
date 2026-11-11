@@ -3,11 +3,11 @@ module.exports = {
   i18nEnabled: true,
 
   // Fixed locale when i18nEnabled is false. Supported values: "en-US", "zh-CN".
-  locale: "zh-CN",
+  locale: "en-US",
 
   // Menu whitelist. Remove items here to exclude corresponding routes from builds.
   menus: [
-    "dashboard",
+    // "dashboard",
     "device.status",
     "device.index",
     "device.libiioBoard",
