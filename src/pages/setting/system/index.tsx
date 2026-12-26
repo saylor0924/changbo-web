@@ -1,33 +1,22 @@
 import React, { useState, useEffect, useCallback } from "react"
 import { PageContainer } from "@ant-design/pro-components"
-import type { UploadProps, UploadFile } from "antd"
-import { Divider, Select, Switch } from "antd"
+import { Divider, InputNumber, Select, Switch } from "antd"
 import { Card, Form, Input, Button, message, Upload } from "antd"
 import { LoadingOutlined, PlusOutlined } from "@ant-design/icons"
-import type { RcFile, UploadChangeParam } from "antd/es/upload"
+import type { RcFile } from "antd/es/upload"
 import Services from "@/pages/setting/services"
 import { SYSTEM_CONFIG } from "@/constants"
 
-const getBase64 = (img: RcFile, callback: (url: string) => void) => {
-  const reader = new FileReader()
-  reader.addEventListener("load", () => callback(reader.result as string))
-  reader.readAsDataURL(img)
-}
+const maxLogoBytes = 2 * 1024 * 1024
 
-const beforeUpload = (file: RcFile) => {
-  const isPng = file.type === "image/png"
-  if (!isPng) {
-    message.error("You can only upload PNG file!")
+type SystemSettingValues = Omit<API_PostSystemConfig.Config, "email_config"> & {
+  email_config: Omit<API_PostSystemConfig.EmailConfig, "port"> & {
+    port?: number | null
   }
-  const isLt2M = file.size / 1024 / 1024 < 2
-  if (!isLt2M) {
-    message.error("Image must smaller than 2MB!")
-  }
-  return isPng && isLt2M
 }
 
 const SystemSetting: React.FC = () => {
-  const [form] = Form.useForm()
+  const [form] = Form.useForm<SystemSettingValues>()
   const [loading, setLoading] = useState(false)
   const [imageUrl, setImageUrl] = useState<string>()
 
@@ -35,7 +24,10 @@ const SystemSetting: React.FC = () => {
     const res = await Services.api.postSystemConfig({})
     if (res) {
       setImageUrl(res.res.system_logo)
-      form.setFieldsValue(res.res)
+      form.setFieldsValue({
+        ...res.res,
+        email_config: { ...res.res.email_config, port: res.res.email_config.port || undefined },
+      })
     }
   }, [form])
 
@@ -43,32 +35,42 @@ const SystemSetting: React.FC = () => {
     getSystemConfig()
   }, [getSystemConfig])
 
-  const onFinish = async (values: any) => {
-    Services.api
-      .postSystemConfigSave(values)
-      .then((res) => {
-        localStorage.setItem(SYSTEM_CONFIG, JSON.stringify(res.res))
-      })
-      .then((res) => {
-        console.log(res)
-        window.location.reload()
-      })
+  const onFinish = async (values: SystemSettingValues) => {
+    const config: API_PostSystemConfig.Config = {
+      ...values,
+      email_config: { ...values.email_config, port: values.email_config.port ?? 0 },
+    }
+    const res = await Services.api.postSystemConfigSave(config)
+    localStorage.setItem(SYSTEM_CONFIG, JSON.stringify(res.res))
+    window.location.reload()
   }
 
-  const handleChange: UploadProps["onChange"] = (info: UploadChangeParam<UploadFile>) => {
-    if (info.file.status === "uploading") {
-      setLoading(true)
-      return
+  const readLogo = (file: RcFile) => {
+    if (file.type !== "image/png") {
+      message.error("请选择 PNG 图片")
+      return Upload.LIST_IGNORE
     }
-    if (info.file.status === "done") {
-      // Get this url from response in real world.
-      getBase64(info.file.originFileObj as RcFile, (url) => {
-        setLoading(false)
-        setImageUrl(url)
-        // 将图片URL设置到表单字段
-        form.setFieldsValue({ system_logo: url })
-      })
+    if (file.size >= maxLogoBytes) {
+      message.error("图片大小必须小于 2 MB")
+      return Upload.LIST_IGNORE
     }
+
+    setLoading(true)
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setImageUrl(reader.result)
+        form.setFieldsValue({ system_logo: reader.result })
+      }
+    }
+    reader.onerror = () => {
+      message.error("读取图片失败，请重新选择")
+    }
+    reader.onloadend = () => setLoading(false)
+    reader.readAsDataURL(file)
+
+    // Logo 在保存设置时随 JSON 提交，选择文件时只在本地读取
+    return Upload.LIST_IGNORE
   }
 
   const uploadButton = (
@@ -101,8 +103,8 @@ const SystemSetting: React.FC = () => {
               listType="picture-card"
               className="avatar-uploader"
               showUploadList={false}
-              beforeUpload={beforeUpload}
-              onChange={handleChange}
+              beforeUpload={readLogo}
+              disabled={loading}
             >
               {imageUrl ? (
                 <img src={imageUrl} alt="avatar" style={{ width: "100%" }} />
@@ -170,18 +172,8 @@ const SystemSetting: React.FC = () => {
             label="邮件服务器端口"
             name={["email_config", "port"]}
             style={{ maxWidth: 600 }}
-            rules={[
-              ({ getFieldValue }) => ({
-                validator(_, value) {
-                  if (getFieldValue(["email_config", "is_send"]) && !value) {
-                    return Promise.reject(new Error("开启邮件发送必须填写端口号"))
-                  }
-                  return Promise.resolve()
-                },
-              }),
-            ]}
           >
-            <Input placeholder="例如：465 或 587" />
+            <InputNumber min={1} max={65535} precision={0} />
           </Form.Item>
           <Form.Item
             labelCol={{ span: 6 }}
@@ -232,7 +224,6 @@ const SystemSetting: React.FC = () => {
                     const emailConfig = getFieldValue("email_config")
                     if (
                       !emailConfig?.host ||
-                      !emailConfig?.port ||
                       !emailConfig?.username ||
                       !emailConfig?.authorization_code
                     ) {
@@ -247,7 +238,7 @@ const SystemSetting: React.FC = () => {
             <Switch />
           </Form.Item>
           <Form.Item>
-            <Button type="primary" htmlType="submit">
+            <Button type="primary" htmlType="submit" disabled={loading}>
               保存设置
             </Button>
           </Form.Item>
